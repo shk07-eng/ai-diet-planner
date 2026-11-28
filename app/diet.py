@@ -2,9 +2,19 @@
 
 
 def validate_llm_recommendations(llm_recommendations, food_candidates):
-    """Validate LLM food recommendations against the supplied candidates.
+    """Validate LLM food recommendations against the supplied candidates."""
+    candidate_food_ids = {
+        candidate.get("food_id") for candidate in food_candidates
+    }
+    validated = []
 
-    This is intentionally only a function skeleton for the RED TDD stage.
-    Food-id validation will be implemented in a later GREEN stage.
-    """
-    return []
+    for recommendation in llm_recommendations:
+        food_id = recommendation.get("food_id")
+        if not food_id or food_id not in candidate_food_ids:
+            validated.append(
+                {"recommendation": recommendation, "reason": "invalid_food"}
+            )
+        else:
+            validated.append(recommendation)
+
+    return validated
