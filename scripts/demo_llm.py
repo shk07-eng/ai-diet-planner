@@ -67,7 +67,16 @@ FOOD_CANDIDATES = [
 
 def resolve_recommendations(recommendations, food_candidates):
     """Resolve recommendation food_ids to trusted candidate records."""
-    return []
+    candidates_by_id = {
+        food["food_id"]: food
+        for food in food_candidates
+        if food.get("food_id")
+    }
+    return [
+        candidates_by_id[recommendation["food_id"]]
+        for recommendation in recommendations
+        if recommendation.get("food_id") in candidates_by_id
+    ]
 
 
 def build_prompt(prompt):
@@ -108,7 +117,9 @@ def main():
         raise SystemExit("FACTCHAT_MODEL is required; set it to the approved model name")
 
     result = run_demo(api_key)
-    recommendations = result["recommendations"]
+    recommendations = resolve_recommendations(
+        result.get("recommendations", []), FOOD_CANDIDATES
+    )
     total_calories = sum(food.get("calories", 0) for food in recommendations)
 
     print(f"model: {model}")
