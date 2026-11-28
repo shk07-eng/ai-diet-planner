@@ -18,3 +18,8 @@ def validate_llm_recommendations(llm_recommendations, food_candidates):
             validated.append(recommendation)
 
     return validated
+
+
+def calculate_nutrition(food, grams):
+    """Calculate consumed nutrition from a food's 100g nutrition data."""
+    return {}

@@ -1,4 +1,6 @@
-from app.diet import validate_llm_recommendations
+import pytest
+
+from app.diet import calculate_nutrition, validate_llm_recommendations
 
 
 FOOD_CANDIDATES = [
@@ -21,3 +23,34 @@ def test_recommendation_with_food_id_not_in_candidates_is_discarded_as_invalid_f
     result = validate_llm_recommendations(llm_recommendations, FOOD_CANDIDATES)
 
     assert result == [{"recommendation": llm_recommendations[0], "reason": "invalid_food"}]
+
+
+def test_calculate_nutrition_scales_100g_values_to_consumed_grams():
+    chicken_breast = {
+        "calories_per_100g": 165,
+        "carbohydrates_per_100g": 0,
+        "protein_per_100g": 31,
+        "fat_per_100g": 3.6,
+    }
+
+    result = calculate_nutrition(chicken_breast, 200)
+
+    assert result == {
+        "calories": 330,
+        "carbohydrates": 0,
+        "protein": 62,
+        "fat": 7.2,
+    }
+
+
+@pytest.mark.parametrize("grams", [0, -1])
+def test_calculate_nutrition_rejects_non_positive_consumed_amount(grams):
+    food = {
+        "calories_per_100g": 165,
+        "carbohydrates_per_100g": 0,
+        "protein_per_100g": 31,
+        "fat_per_100g": 3.6,
+    }
+
+    with pytest.raises(ValueError):
+        calculate_nutrition(food, grams)
