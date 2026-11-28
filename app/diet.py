@@ -22,4 +22,13 @@ def validate_llm_recommendations(llm_recommendations, food_candidates):
 
 def calculate_nutrition(food, grams):
     """Calculate consumed nutrition from a food's 100g nutrition data."""
-    return {}
+    if grams <= 0:
+        raise ValueError("consumed amount must be positive")
+
+    ratio = grams / 100
+    return {
+        "calories": food["calories_per_100g"] * ratio,
+        "carbohydrates": food["carbohydrates_per_100g"] * ratio,
+        "protein": food["protein_per_100g"] * ratio,
+        "fat": food["fat_per_100g"] * ratio,
+    }
