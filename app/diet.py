@@ -36,4 +36,17 @@ def calculate_nutrition(food, grams):
 
 def calculate_daily_nutrition(meals, target_date, daily_calorie_target):
     """Aggregate nutrition for one date and calculate remaining calories."""
-    return {}
+    daily_meals = [meal for meal in meals if meal["date"] == target_date]
+    total_calories = sum(meal["calories"] for meal in daily_meals)
+    total_carbohydrates = sum(meal["carbohydrates"] for meal in daily_meals)
+    total_protein = sum(meal["protein"] for meal in daily_meals)
+    total_fat = sum(meal["fat"] for meal in daily_meals)
+
+    return {
+        "total_calories": total_calories,
+        "total_carbohydrates": total_carbohydrates,
+        "total_protein": total_protein,
+        "total_fat": total_fat,
+        "remaining_calories": daily_calorie_target - total_calories,
+        "status": "over_target" if total_calories > daily_calorie_target else "within_target",
+    }
