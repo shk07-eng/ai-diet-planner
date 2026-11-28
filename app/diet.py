@@ -32,3 +32,8 @@ def calculate_nutrition(food, grams):
         "protein": food["protein_per_100g"] * ratio,
         "fat": food["fat_per_100g"] * ratio,
     }
+
+
+def calculate_daily_nutrition(meals, target_date, daily_calorie_target):
+    """Aggregate nutrition for one date and calculate remaining calories."""
+    return {}
