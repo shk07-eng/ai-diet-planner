@@ -1,3 +1,4 @@
+import json
 import httpx
 import inspect
 import pytest
@@ -21,7 +22,7 @@ def test_chatkhu_reads_api_key_and_model_from_environment(monkeypatch):
 
     def handler(request):
         request_data["headers"] = request.headers
-        request_data["json"] = request.json()
+        request_data["json"] = json.loads(request.content)
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
 
     result = call_chatkhu("recommend food", http_client=make_client(handler))
@@ -39,7 +40,7 @@ def test_chatkhu_sends_official_url_headers_model_and_prompt(monkeypatch):
     def handler(request):
         captured["url"] = str(request.url)
         captured["headers"] = dict(request.headers)
-        captured["body"] = request.json()
+        captured["body"] = json.loads(request.content)
         return httpx.Response(200, json={"choices": [{"message": {"content": "answer"}}]})
 
     call_chatkhu("remaining calories: 500", http_client=make_client(handler))
