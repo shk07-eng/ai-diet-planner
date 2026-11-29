@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Diet Planner</title>
+  <link rel="stylesheet" href="/static/diet/style.css">
+</head>
+<body>
+  <header class="topbar"><div class="shell"><span class="brand-mark">●</span><strong>AI Diet Planner</strong><span class="tagline">오늘의 식사를 건강하게 관리하세요</span></div></header>
+  <main class="shell layout">
+    <section class="hero"><div><p class="eyebrow">DAILY NUTRITION</p><h1>나에게 맞는 식단을<br><span>차분하게 관리하세요.</span></h1><p class="muted">실제 음식 데이터와 식사 기록을 기반으로 오늘의 영양 균형을 확인해보세요.</p></div><div class="hero-badge">🥗</div></section>
+    <section class="toolbar card"><label>날짜 <input id="date" type="date"></label><label>일일 목표 <input id="target" type="number" min="1" value="2000"> kcal</label><button id="refresh" class="button secondary">새로고침</button></section>
+    <div id="message" class="message" role="alert"></div>
+    <section class="stats-grid"><article class="card calorie-card"><div class="stat-head"><span>오늘 섭취 칼로리</span></div><div class="big-number"><span id="total-calories">0</span><small> kcal</small></div><div class="progress"><i id="progress-bar"></i></div><div class="stat-foot"><span>목표 <b id="target-label">2000</b> kcal</span><span>잔여 <b id="remaining">2000</b> kcal</span></div></article><article class="card"><span class="stat-label">탄수화물</span><div class="nutrient-value"><b id="carbs">0</b> g</div><div class="nutrient-line carbs"></div></article><article class="card"><span class="stat-label">단백질</span><div class="nutrient-value"><b id="protein">0</b> g</div><div class="nutrient-line protein"></div></article><article class="card"><span class="stat-label">지방</span><div class="nutrient-value"><b id="fat">0</b> g</div><div class="nutrient-line fat"></div></article></section>
+    <div class="columns"><section class="card panel"><div class="panel-title"><div><p class="eyebrow">MEAL LOG</p><h2>식사 기록</h2></div></div><form id="meal-form" class="meal-form"><label class="wide">음식 검색<input id="food-search" autocomplete="off" placeholder="예: 닭가슴살"></label><select id="food-select" class="wide" required><option value="">음식을 검색하세요</option></select><div class="form-row"><label>섭취량 (g)<input id="grams" type="number" min="0.1" step="0.1" value="100" required></label><label>식사<select id="meal-type"><option value="breakfast">아침</option><option value="lunch" selected>점심</option><option value="dinner">저녁</option><option value="snack">간식</option></select></label></div><div id="food-detail" class="food-detail">음식을 선택하면 100g 기준 영양성분이 표시됩니다.</div><button class="button primary" type="submit">+ 식사 기록 추가</button></form><div id="meals" class="meal-list"></div></section><section class="card panel recommendation"><div class="panel-title"><div><p class="eyebrow">AI RECOMMENDATION</p><h2>오늘의 추천</h2></div><button id="recommend" class="button primary">AI 추천 받기</button></div><div id="recommendation-result" class="recommendation-result empty">잔여 칼로리와 영양 균형을 분석해 추천해드려요.</div></section></div>
+  </main>
+  <script src="/static/diet/app.js"></script>
+</body>
+</html>
