@@ -1,11 +1,16 @@
 """FastAPI router boundary for the AI Diet Planner."""
 
+import datetime
+import math
+
 from fastapi import APIRouter, FastAPI, HTTPException, status
 
 from app.diet import calculate_daily_nutrition, calculate_nutrition
 from app.llm import recommend_meals
 from app.food_repository import FoodRepository
 from app.meal_repository import MealRepository
+from app.daily_meal_llm import recommend_daily_meals
+from app.meal_planner import allocate_meal_calories, plan_remaining_meals, select_meal_food_candidates
 
 
 def select_recommendation_candidates(
@@ -201,10 +206,110 @@ def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_ke
             "exceeds_remaining_calories": total_calories > payload.get("remaining_calories", 0),
         }
 
-    @router.post("/plan", status_code=status.HTTP_501_NOT_IMPLEMENTED)
+    @router.post("/plan")
     def daily_plan(payload: dict):
-        """Placeholder for the daily breakfast/lunch/dinner planner."""
-        return {"detail": "daily meal planning is not implemented"}
+        """Generate a daily or remaining-meals breakfast/lunch/dinner plan."""
+        try:
+            date_value = payload["date"]
+            parsed_date = datetime.date.fromisoformat(date_value)
+            if parsed_date.isoformat() != date_value:
+                raise ValueError("date must be YYYY-MM-DD")
+            target = payload["daily_calorie_target"]
+            if isinstance(target, bool) or not isinstance(target, (int, float)) or not math.isfinite(target) or target < 0:
+                raise ValueError("invalid daily_calorie_target")
+            mode = payload.get("mode", "daily")
+            if mode not in {"daily", "remaining"}:
+                raise ValueError("invalid mode")
+            completed = payload.get("completed_meals", [])
+            if not isinstance(completed, list) or any(meal not in {"breakfast", "lunch", "dinner"} for meal in completed):
+                raise ValueError("invalid completed_meals")
+            nutrition_targets = payload.get("nutrition_targets") or {}
+            if not isinstance(nutrition_targets, dict):
+                raise ValueError("invalid nutrition_targets")
+            for value in nutrition_targets.values():
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                    raise ValueError("invalid nutrition target")
+            ratios = payload.get("ratios")
+            if ratios is not None:
+                allocate_meal_calories(target, ratios)
+        except KeyError as error:
+            raise HTTPException(status_code=422, detail=f"missing field: {error.args[0]}") from None
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail="invalid plan request") from None
+
+        meals_repository = MealRepository(meal_db_path)
+        try:
+            meals_repository.initialize()
+            records = meals_repository.list_by_date(date_value)
+        finally:
+            meals_repository.close()
+        consumed = sum(record["calories"] for record in records)
+        current_nutrition = {
+            "carbohydrates": sum(record["carbohydrates"] for record in records),
+            "protein": sum(record["protein"] for record in records),
+            "fat": sum(record["fat"] for record in records),
+        }
+
+        foods_repository = FoodRepository(food_db_path)
+        try:
+            foods_repository.initialize()
+            all_foods = foods_repository.list_all()
+        finally:
+            foods_repository.close()
+        available = max(0, target if mode == "daily" else target - consumed)
+        candidates = select_recommendation_candidates(
+            [
+                {**food, "calories": food["calories_per_100g"], "carbohydrates": food["carbohydrates_per_100g"], "protein": food["protein_per_100g"], "fat": food["fat_per_100g"]}
+                for food in all_foods
+            ],
+            available,
+            current_nutrition,
+            nutrition_targets or None,
+            limit=50,
+        )
+        if mode == "daily":
+            allocations = allocate_meal_calories(target, ratios)
+        else:
+            allocations = plan_remaining_meals(
+                target,
+                records,
+                completed_meals=set(completed),
+                ratios=ratios,
+            )
+        result = recommend_daily_meals(
+            daily_calorie_target=target,
+            current_calories=0 if mode == "daily" else consumed,
+            current_nutrition={} if mode == "daily" else current_nutrition,
+            meal_allocations=allocations,
+            completed_meals=set(completed),
+            mode=mode,
+            food_candidates=candidates,
+            nutrition_targets=nutrition_targets,
+            llm_call=llm_call,
+            api_key=api_key,
+        )
+        meals = result.get("meals", {})
+        daily_total = {field: 0.0 for field in ("calories", "carbohydrates", "protein", "fat")}
+        for meal in meals.values():
+            normalized = []
+            for item in meal.get("recommendations", []):
+                nutrition = item.get("nutrition", {})
+                normalized.append({
+                    "food_id": item["food_id"], "name": item["name"], "grams": item["grams"],
+                    "calories": nutrition["calories"], "carbohydrates": nutrition["carbohydrates"],
+                    "protein": nutrition["protein"], "fat": nutrition["fat"],
+                    "nutrition": nutrition,
+                })
+            meal["recommendations"] = normalized
+            for field in daily_total:
+                daily_total[field] += meal.get("total", {}).get(field, 0)
+        return {
+            "meals": meals,
+            "daily_total": daily_total,
+            "consumed_calories": consumed,
+            "source": result.get("source"),
+            "metrics": result.get("metrics", {}),
+        }
 
     @router.get("/health")
     def health():
