@@ -8,6 +8,20 @@ from app.food_repository import FoodRepository
 from app.meal_repository import MealRepository
 
 
+def select_recommendation_candidates(
+    food_candidates, remaining_calories, nutrition, targets=None, limit=50
+):
+    """Select and rank safe recommendation candidates."""
+    return []
+
+
+def build_rule_based_recommendations(
+    food_candidates, remaining_calories, nutrition, targets=None, limit=50
+):
+    """Build fallback recommendations using the same candidate policy."""
+    return []
+
+
 def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_key=None):
     """Create a Diet Planner app backed by the supplied SQLite repositories."""
     FoodRepository(food_db_path).initialize()
