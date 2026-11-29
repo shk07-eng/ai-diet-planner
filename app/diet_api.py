@@ -12,14 +12,45 @@ def select_recommendation_candidates(
     food_candidates, remaining_calories, nutrition, targets=None, limit=50
 ):
     """Select and rank safe recommendation candidates."""
-    return []
+    if remaining_calories <= 0 or limit <= 0:
+        return []
+    targets = targets or {"carbohydrates": 250, "protein": 100, "fat": 50}
+    current = nutrition or {}
+    deficits = {
+        nutrient: max(float(targets.get(nutrient, 0)) - float(current.get(nutrient, 0)), 0)
+        for nutrient in ("carbohydrates", "protein", "fat")
+    }
+    candidates = []
+    snack_words = ("과자", "팝콘", "캔디", "사탕", "스낵", "초콜릿")
+    for food in food_candidates:
+        calories = float(food.get("calories", food.get("calories_per_100g", 0)))
+        # Keep a small planning buffer for ranking alternatives; the final
+        # fallback still selects only the highest-ranked item.
+        if calories <= 0 or calories > remaining_calories * 1.1:
+            continue
+        score = 0.0
+        for nutrient, deficit in deficits.items():
+            value = float(food.get(nutrient, food.get(f"{nutrient}_per_100g", 0)))
+            if deficit:
+                score += (value / max(float(targets.get(nutrient, 1)), 1)) * deficit
+        fat = float(food.get("fat", food.get("fat_per_100g", 0)))
+        if float(current.get("fat", 0)) > float(targets.get("fat", 0)):
+            score -= fat * 2
+        if any(word in str(food.get("name", "")) for word in snack_words):
+            score -= 100
+        score -= calories / max(remaining_calories, 1) * 0.01
+        candidates.append((score, food))
+    candidates.sort(key=lambda item: (-item[0], item[1].get("food_id", "")))
+    return [food for _, food in candidates[:limit]]
 
 
 def build_rule_based_recommendations(
     food_candidates, remaining_calories, nutrition, targets=None, limit=50
 ):
     """Build fallback recommendations using the same candidate policy."""
-    return []
+    return select_recommendation_candidates(
+        food_candidates, remaining_calories, nutrition, targets, limit
+    )[:1]
 
 
 def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_key=None):
@@ -130,7 +161,14 @@ def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_ke
 
     @router.post("/recommend")
     def recommend(payload: dict):
-        candidates = food_search("")[:50]
+        all_candidates = food_search("")
+        candidates = select_recommendation_candidates(
+            all_candidates,
+            payload.get("remaining_calories", 0),
+            payload.get("nutrition", {}),
+            payload.get("targets"),
+            limit=50,
+        )
         candidate_payload = [
             {
                 **food,
