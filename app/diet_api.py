@@ -1,17 +1,166 @@
 """FastAPI router boundary for the AI Diet Planner."""
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, FastAPI, HTTPException, status
 
 from app.diet import calculate_daily_nutrition, calculate_nutrition
 from app.llm import recommend_meals
+from app.food_repository import FoodRepository
+from app.meal_repository import MealRepository
 
 
 def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_key=None):
     """Create a Diet Planner app backed by the supplied SQLite repositories."""
-    from fastapi import FastAPI
-
+    FoodRepository(food_db_path).initialize()
+    MealRepository(meal_db_path).initialize()
     app = FastAPI(title="AI Diet Planner")
-    app.include_router(create_diet_router(llm_call=llm_call, api_key=api_key))
+    router = APIRouter(prefix="/api/diet", tags=["diet"])
+
+    def food_for_api(food):
+        return food
+
+    def recommendation_food(food):
+        return {
+            "food_id": food["food_id"],
+            "name": food["name"],
+            "grams": 100,
+            "calories": food["calories_per_100g"],
+            "carbohydrates": food["carbohydrates_per_100g"],
+            "protein": food["protein_per_100g"],
+            "fat": food["fat_per_100g"],
+        }
+
+    def food_search(query):
+        repository = FoodRepository(food_db_path)
+        try:
+            repository.initialize()
+            return repository.search_by_name(query)
+        finally:
+            repository.close()
+
+    def food_lookup(food_id):
+        repository = FoodRepository(food_db_path)
+        try:
+            repository.initialize()
+            return repository.get_by_id(food_id)
+        finally:
+            repository.close()
+
+    @router.get("/foods")
+    def foods(q: str = "", limit: int = 50):
+        if limit < 1:
+            raise HTTPException(status_code=422, detail="limit must be positive")
+        limit = min(limit, 50)
+        records = food_search(q)
+        return [food_for_api(food) for food in records[:limit]]
+
+    @router.post("/meals", status_code=status.HTTP_201_CREATED)
+    def add_meal(payload: dict):
+        food_id = payload.get("food_id")
+        food = food_lookup(food_id)
+        if food is None:
+            raise HTTPException(status_code=404, detail="Food not found")
+        try:
+            grams = payload["grams"]
+            nutrition = calculate_nutrition(food, grams)
+            repository = MealRepository(meal_db_path)
+            repository.initialize()
+            saved = repository.add_meal(
+                {
+                    "date": payload["date"],
+                    "meal_type": payload["meal_type"],
+                    "food_id": food["food_id"],
+                    "food_name": food["name"],
+                    "grams": grams,
+                    **nutrition,
+                }
+            )
+            repository.close()
+        except KeyError as error:
+            raise HTTPException(status_code=422, detail=f"missing field: {error.args[0]}") from None
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        return {**saved, "nutrition": nutrition}
+
+    @router.get("/meals")
+    def meals(date: str):
+        repository = MealRepository(meal_db_path)
+        try:
+            repository.initialize()
+            return repository.list_by_date(date)
+        finally:
+            repository.close()
+
+    @router.delete("/meals/{meal_id}")
+    def delete_meal(meal_id: int):
+        repository = MealRepository(meal_db_path)
+        try:
+            repository.initialize()
+            deleted = repository.delete_meal(meal_id)
+        finally:
+            repository.close()
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Meal not found")
+        return {"deleted": True, "meal_id": meal_id}
+
+    @router.get("/summary")
+    def summary(date: str, daily_calorie_target: int = 2000):
+        repository = MealRepository(meal_db_path)
+        try:
+            repository.initialize()
+            records = repository.list_by_date(date)
+        finally:
+            repository.close()
+        return calculate_daily_nutrition(
+            records, date, daily_calorie_target
+        )
+
+    @router.post("/recommend")
+    def recommend(payload: dict):
+        candidates = food_search("")[:50]
+        candidate_payload = [
+            {
+                **food,
+                "calories": food["calories_per_100g"],
+                "carbohydrates": food["carbohydrates_per_100g"],
+                "protein": food["protein_per_100g"],
+                "fat": food["fat_per_100g"],
+            }
+            for food in candidates
+        ]
+        result = recommend_meals(
+            remaining_calories=payload.get("remaining_calories", 0),
+            nutrition=payload.get("nutrition", {}),
+            food_candidates=candidate_payload,
+            llm_call=llm_call,
+            api_key=api_key,
+        )
+        by_id = {food["food_id"]: food for food in candidate_payload}
+        recommendations = [
+            recommendation_food(by_id[item["food_id"]])
+            for item in result.get("recommendations", [])
+            if item.get("food_id") in by_id
+        ]
+        total_calories = sum(item["calories"] for item in recommendations)
+        return {
+            "recommendations": recommendations,
+            "source": result.get("source"),
+            "metrics": result.get("metrics", {}),
+            "total_recommended_calories": total_calories,
+            "exceeds_remaining_calories": total_calories > payload.get("remaining_calories", 0),
+        }
+
+    @router.get("/health")
+    def health():
+        food_search("")
+        repository = MealRepository(meal_db_path)
+        try:
+            repository.initialize()
+            repository.list_by_date("1970-01-01")
+        finally:
+            repository.close()
+        return {"status": "ok", "service": "diet-planner"}
+
+    app.include_router(router)
     return app
 
 
