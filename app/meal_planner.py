@@ -3,9 +3,20 @@
 import math
 import re
 
+from app.diet import calculate_nutrition
+
 
 DEFAULT_MEAL_RATIOS = {"breakfast": 0.25, "lunch": 0.40, "dinner": 0.35}
 MAIN_MEALS = tuple(DEFAULT_MEAL_RATIOS)
+DEFAULT_SERVING_RANGES = {
+    "staple": (100.0, 250.0),
+    "protein": (50.0, 250.0),
+    "vegetable": (30.0, 200.0),
+    "side": (20.0, 100.0),
+    "soup": (100.0, 300.0),
+    "mixed": (100.0, 400.0),
+    "unknown": (30.0, 150.0),
+}
 
 
 def _finite_number(value, field):
@@ -156,12 +167,85 @@ def select_meal_food_candidates(foods, meal_type, remaining_calories, limit=50):
 
 def build_meal_combination(food_candidates, target_calories):
     """Build one meal with food IDs, servings, and calculated nutrition."""
-    pass
+    target = _finite_number(target_calories, "target calories")
+    if target <= 0:
+        return []
+    candidates = select_meal_food_candidates(
+        food_candidates, "lunch", target, limit=50
+    )
+    if not candidates:
+        return []
+
+    role_order = ("staple", "protein", "vegetable", "side", "soup", "mixed", "unknown")
+    by_role = {role: [] for role in role_order}
+    for food in candidates:
+        role = classify_food_role(food)
+        if role != "snack" and role in by_role:
+            by_role[role].append(food)
+    ordered = []
+    for role in role_order:
+        ordered.extend(by_role[role])
+    # Add at most one food per role in the first pass, then use remaining
+    # candidates only when the meal still has room.
+    selected = []
+    used_ids = set()
+    for food in ordered:
+        food_id = food.get("food_id")
+        if not food_id or food_id in used_ids:
+            continue
+        selected.append(food)
+        used_ids.add(food_id)
+        if len(selected) >= 4:
+            break
+    if not selected:
+        return []
+
+    result = []
+    remaining = target
+    for food in selected:
+        role = classify_food_role(food)
+        low, high = DEFAULT_SERVING_RANGES.get(role, DEFAULT_SERVING_RANGES["unknown"])
+        serving = food.get("serving_size_g")
+        if isinstance(serving, (int, float)) and not isinstance(serving, bool) and math.isfinite(serving) and serving > 0:
+            low = min(high, max(low, float(serving)))
+        try:
+            calories_per_100g = _finite_number(food.get("calories_per_100g"), "calories")
+            if calories_per_100g <= 0:
+                continue
+            minimum_calories = calories_per_100g * low / 100
+            if minimum_calories > remaining + 1e-9:
+                continue
+            # Start each selected role at its safe minimum so a high-calorie
+            # staple cannot consume the whole budget before sides/protein are
+            # represented. The remaining budget is intentionally not forced
+            # into an oversized serving.
+            grams = low
+            nutrition = calculate_nutrition(food, grams)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if nutrition["calories"] > remaining + 1e-9:
+            grams = min(high, max(low, (remaining * 100 / calories_per_100g) - 1e-9))
+            if grams < low:
+                continue
+            nutrition = calculate_nutrition(food, grams)
+        result.append({**food, "grams": grams, "nutrition": nutrition})
+        remaining -= nutrition["calories"]
+        if remaining <= 1e-9:
+            break
+    return result
 
 
 def calculate_combination_nutrition(combination):
     """Sum nutrition values attached to a meal combination."""
-    pass
+    total = {"calories": 0.0, "carbohydrates": 0.0, "protein": 0.0, "fat": 0.0}
+    for item in combination or []:
+        nutrition = item.get("nutrition", {})
+        for field in total:
+            value = nutrition.get(field, 0)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ValueError(f"invalid nutrition: {field}")
+            total[field] += value
+    return total
 
 
 def build_daily_meal_plan(
@@ -172,4 +256,26 @@ def build_daily_meal_plan(
     ratios=None,
 ):
     """Build independent breakfast, lunch, and dinner combinations."""
-    pass
+    allocations = plan_remaining_meals(
+        daily_calorie_target,
+        meals or [],
+        completed_meals=completed_meals,
+        ratios=ratios,
+    )
+    plan = {}
+    used_ids = set()
+    for meal_type in MAIN_MEALS:
+        if meal_type not in allocations:
+            continue
+        available = [food for food in (foods or []) if food.get("food_id") not in used_ids]
+        combination = build_meal_combination(available, allocations[meal_type])
+        if not combination and available:
+            combination = build_meal_combination(foods or [], allocations[meal_type])
+        for item in combination:
+            used_ids.add(item.get("food_id"))
+        plan[meal_type] = {
+            "target_calories": allocations[meal_type],
+            "recommendations": combination,
+            "total": calculate_combination_nutrition(combination),
+        }
+    return plan
