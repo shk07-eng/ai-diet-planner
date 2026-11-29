@@ -13,6 +13,10 @@ HEADERS = [
     "탄수화물(g)", "단백질(g)", "지방(g)", "출처명", "1인(회)분량 참고량", "식품중량",
 ]
 
+REQUIRED_HEADERS = [
+    HEADERS[index] for index in (0, 1, 7, 8, 9, 10, 11, 12)
+]
+
 
 def make_row(food_id="G001", name="고구마", basis="100g", serving="150g", **overrides):
     row = dict(zip(HEADERS, [
@@ -142,9 +146,48 @@ def test_general_and_processed_foods_can_be_searched_together(tmp_path):
 
 
 @pytest.mark.parametrize("serving", ["한 개", "150ml", "", "약 150g"])
-def test_invalid_serving_quantity_is_excluded(tmp_path, serving):
+def test_invalid_serving_quantity_is_kept_as_null_metadata(tmp_path, serving):
     path = write_xlsx(tmp_path, [make_row(serving=serving)])
     repository = repo(tmp_path)
 
+    stats = import_food_xlsx(path, repository)
+
+    assert stats["inserted_rows"] == 1
+    assert repository.get_by_id("G001")["serving_size_g"] is None
+    repository.close()
+
+
+def test_missing_serving_value_is_kept_with_null_metadata(tmp_path):
+    path = write_xlsx(tmp_path, [make_row(serving="")])
+    repository = repo(tmp_path)
+
+    stats = import_food_xlsx(path, repository)
+
+    assert stats["inserted_rows"] == 1
+    assert repository.get_by_id("G001")["serving_size_g"] is None
+    repository.close()
+
+
+def test_optional_metadata_headers_may_be_missing(tmp_path):
+    path = write_xlsx(tmp_path, [make_row()], headers=REQUIRED_HEADERS)
+    repository = repo(tmp_path)
+
+    stats = import_food_xlsx(path, repository)
+
+    assert stats["inserted_rows"] == 1
+    food = repository.get_by_id("G001")
+    assert food["serving_size_g"] is None
+    assert food["data_type"] is None
+    repository.close()
+
+
+def test_missing_required_nutrition_is_still_excluded(tmp_path):
+    path = write_xlsx(
+        tmp_path,
+        [make_row(**{"에너지(kcal)": ""})],
+    )
+    repository = repo(tmp_path)
+
     assert import_food_xlsx(path, repository)["excluded_rows"] == 1
+    assert repository.get_by_id("G001") is None
     repository.close()
