@@ -152,3 +152,24 @@ def select_meal_food_candidates(foods, meal_type, remaining_calories, limit=50):
     # The role component keeps the ordering deterministic while preventing a
     # single source ordering from deciding every result.
     return [item[4] for item in unique_ranked[:limit]]
+
+
+def build_meal_combination(food_candidates, target_calories):
+    """Build one meal with food IDs, servings, and calculated nutrition."""
+    pass
+
+
+def calculate_combination_nutrition(combination):
+    """Sum nutrition values attached to a meal combination."""
+    pass
+
+
+def build_daily_meal_plan(
+    foods,
+    daily_calorie_target,
+    meals=None,
+    completed_meals=None,
+    ratios=None,
+):
+    """Build independent breakfast, lunch, and dinner combinations."""
+    pass

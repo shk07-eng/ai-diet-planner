@@ -4,6 +4,9 @@ import pytest
 
 from app.meal_planner import (
     allocate_meal_calories,
+    build_daily_meal_plan,
+    build_meal_combination,
+    calculate_combination_nutrition,
     classify_food_role,
     plan_remaining_meals,
     select_meal_food_candidates,
@@ -119,3 +122,75 @@ def test_candidates_have_limit_and_handle_missing_metadata_or_shortage():
     )
     assert len(result) <= 50
     assert select_meal_food_candidates([], "breakfast", 500) == []
+
+
+def test_meal_combination_contains_multiple_balanced_food_roles():
+    combination = build_meal_combination(FOODS, 500)
+    ids = [item["food_id"] for item in combination]
+    roles = {classify_food_role(item) for item in combination}
+    assert 2 <= len(combination) <= 4
+    assert {"rice", "chicken"}.issubset(ids)
+    assert "vegetable" in roles or "side" in roles
+
+
+def test_meal_combination_does_not_duplicate_or_recommend_snacks():
+    combination = build_meal_combination(FOODS + [FOODS[0]], 800)
+    ids = [item["food_id"] for item in combination]
+    assert len(ids) == len(set(ids))
+    assert "popcorn" not in ids
+
+
+def test_meal_combination_handles_empty_or_insufficient_candidates():
+    assert build_meal_combination([], 500) == []
+    result = build_meal_combination([FOODS[1]], 500)
+    assert len(result) == 1
+
+
+@pytest.mark.parametrize("food_id,low,high", [
+    ("rice", 100, 250),
+    ("chicken", 50, 250),
+    ("kimchi", 20, 100),
+    ("soup", 100, 300),
+])
+def test_combination_servings_respect_role_ranges(food_id, low, high):
+    item = next(food for food in FOODS if food["food_id"] == food_id)
+    result = build_meal_combination([item], 500)
+    assert result
+    assert low <= result[0]["grams"] <= high
+    assert math.isfinite(result[0]["grams"]) and result[0]["grams"] > 0
+
+
+def test_null_serving_size_is_allowed_and_nutrition_scales_from_100g():
+    item = {**FOODS[1], "serving_size_g": None}
+    result = build_meal_combination([item], 500)
+    assert result[0]["grams"] > 0
+    nutrition = result[0]["nutrition"]
+    ratio = result[0]["grams"] / 100
+    assert nutrition["calories"] == item["calories_per_100g"] * ratio
+    assert nutrition["protein"] == item["protein_per_100g"] * ratio
+
+
+def test_combination_nutrition_is_summed_and_does_not_exceed_target():
+    result = build_meal_combination(FOODS, 500)
+    total = calculate_combination_nutrition(result)
+    assert total["calories"] <= 500
+    assert total["protein"] == sum(item["nutrition"]["protein"] for item in result)
+
+
+def test_low_target_does_not_force_unbounded_servings():
+    result = build_meal_combination(FOODS, 1)
+    assert all(item["grams"] <= 400 for item in result)
+
+
+def test_daily_plan_creates_independent_meals_from_allocations():
+    plan = build_daily_meal_plan(FOODS, 2000)
+    assert set(plan) == {"breakfast", "lunch", "dinner"}
+    assert all(plan[meal]["recommendations"] for meal in plan)
+    assert sum(plan[meal]["total"]["calories"] for meal in plan) <= 2000
+
+
+def test_daily_plan_excludes_explicitly_completed_meals_and_is_deterministic():
+    first = build_daily_meal_plan(FOODS, 2000, completed_meals={"breakfast"})
+    second = build_daily_meal_plan(FOODS, 2000, completed_meals={"breakfast"})
+    assert "breakfast" not in first
+    assert first == second
