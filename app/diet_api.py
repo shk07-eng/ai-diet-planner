@@ -6,6 +6,15 @@ from app.diet import calculate_daily_nutrition, calculate_nutrition
 from app.llm import recommend_meals
 
 
+def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_key=None):
+    """Create a Diet Planner app backed by the supplied SQLite repositories."""
+    from fastapi import FastAPI
+
+    app = FastAPI(title="AI Diet Planner")
+    app.include_router(create_diet_router(llm_call=llm_call, api_key=api_key))
+    return app
+
+
 def create_diet_router(food_candidates=None, meal_store=None, llm_call=None, api_key=None):
     """Create a dependency-injected Diet Planner router."""
     food_candidates = food_candidates if food_candidates is not None else []
