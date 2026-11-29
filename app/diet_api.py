@@ -201,6 +201,11 @@ def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_ke
             "exceeds_remaining_calories": total_calories > payload.get("remaining_calories", 0),
         }
 
+    @router.post("/plan", status_code=status.HTTP_501_NOT_IMPLEMENTED)
+    def daily_plan(payload: dict):
+        """Placeholder for the daily breakfast/lunch/dinner planner."""
+        return {"detail": "daily meal planning is not implemented"}
+
     @router.get("/health")
     def health():
         food_search("")
