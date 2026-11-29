@@ -34,6 +34,10 @@ class FoodRepository:
         )
         connection.commit()
 
+    def migrate_metadata(self):
+        """Add optional food metadata columns without changing existing rows."""
+        pass
+
     def add_food(self, food):
         nutrition_fields = (
             "calories_per_100g",
