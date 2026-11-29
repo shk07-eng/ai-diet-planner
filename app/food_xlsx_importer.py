@@ -39,7 +39,10 @@ def _number(value):
 
 def _serving_grams(value):
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*g\s*", str(value or ""), re.I)
-    return float(match.group(1)) if match else None
+    if not match:
+        return None
+    result = float(match.group(1))
+    return result if math.isfinite(result) and result > 0 else None
 
 
 def _rows_with_openpyxl(path):
@@ -75,7 +78,11 @@ def import_food_xlsx(xlsx_path, repository):
     repository.migrate_metadata()
     rows = _rows_with_openpyxl(xlsx_path) if load_workbook else _rows_from_minimal_xlsx(xlsx_path)
     stats = {"total_rows": 0, "inserted_rows": 0, "excluded_rows": 0, "duplicate_rows": 0}
-    required = tuple(COLUMNS.values())
+    required = (
+        COLUMNS["food_id"], COLUMNS["name"], COLUMNS["basis"],
+        COLUMNS["calories_per_100g"], COLUMNS["carbohydrates_per_100g"],
+        COLUMNS["protein_per_100g"], COLUMNS["fat_per_100g"], COLUMNS["source"],
+    )
     first = True
     for row in rows:
         if first:
@@ -108,9 +115,6 @@ def import_food_xlsx(xlsx_path, repository):
                 "serving_size_g": _serving_grams(row.get(COLUMNS["serving"])),
             }
         except (TypeError, ValueError):
-            stats["excluded_rows"] += 1
-            continue
-        if food["serving_size_g"] is None:
             stats["excluded_rows"] += 1
             continue
         if repository.get_by_id(food_id) is not None:
