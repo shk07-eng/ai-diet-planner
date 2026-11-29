@@ -36,7 +36,26 @@ class FoodRepository:
 
     def migrate_metadata(self):
         """Add optional food metadata columns without changing existing rows."""
-        pass
+        connection = self._connect()
+        existing = {
+            row[1] for row in connection.execute("PRAGMA table_info(foods)")
+        }
+        columns = {
+            "data_type": "TEXT",
+            "category": "TEXT",
+            "representative_name": "TEXT",
+            "subcategory": "TEXT",
+            "serving_size_g": "REAL",
+        }
+        for name, sql_type in columns.items():
+            if name not in existing:
+                connection.execute(f"ALTER TABLE foods ADD COLUMN {name} {sql_type}")
+        connection.commit()
+
+    def _has_metadata(self):
+        return "data_type" in {
+            row[1] for row in self._connect().execute("PRAGMA table_info(foods)")
+        }
 
     def add_food(self, food):
         nutrition_fields = (
@@ -57,38 +76,48 @@ class FoodRepository:
             raise ValueError("missing required food field")
 
         connection = self._connect()
-        connection.execute(
-            """
-            INSERT OR IGNORE INTO foods (
-                food_id, name, calories_per_100g, carbohydrates_per_100g,
-                protein_per_100g, fat_per_100g, source
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                food["food_id"],
-                food["name"],
-                food["calories_per_100g"],
-                food["carbohydrates_per_100g"],
-                food["protein_per_100g"],
-                food["fat_per_100g"],
-                food["source"],
-            ),
+        values = (
+            food["food_id"], food["name"], food["calories_per_100g"],
+            food["carbohydrates_per_100g"], food["protein_per_100g"],
+            food["fat_per_100g"], food["source"],
         )
+        if self._has_metadata():
+            connection.execute(
+                """INSERT OR IGNORE INTO foods (
+                    food_id, name, calories_per_100g, carbohydrates_per_100g,
+                    protein_per_100g, fat_per_100g, source, data_type, category,
+                    representative_name, subcategory, serving_size_g
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                values + tuple(food.get(field) for field in (
+                    "data_type", "category", "representative_name",
+                    "subcategory", "serving_size_g",
+                )),
+            )
+        else:
+            connection.execute(
+                """INSERT OR IGNORE INTO foods (
+                    food_id, name, calories_per_100g, carbohydrates_per_100g,
+                    protein_per_100g, fat_per_100g, source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)""", values,
+            )
         connection.commit()
 
     def get_by_id(self, food_id):
+        fields = "food_id, name, calories_per_100g, carbohydrates_per_100g, protein_per_100g, fat_per_100g, source"
+        if self._has_metadata():
+            fields += ", data_type, category, representative_name, subcategory, serving_size_g"
         row = self._connect().execute(
-            "SELECT food_id, name, calories_per_100g, carbohydrates_per_100g, "
-            "protein_per_100g, fat_per_100g, source FROM foods WHERE food_id = ?",
+            f"SELECT {fields} FROM foods WHERE food_id = ?",
             (food_id,),
         ).fetchone()
         return dict(row) if row is not None else None
 
     def search_by_name(self, query):
+        fields = "food_id, name, calories_per_100g, carbohydrates_per_100g, protein_per_100g, fat_per_100g, source"
+        if self._has_metadata():
+            fields += ", data_type, category, representative_name, subcategory, serving_size_g"
         rows = self._connect().execute(
-            "SELECT food_id, name, calories_per_100g, carbohydrates_per_100g, "
-            "protein_per_100g, fat_per_100g, source FROM foods "
-            "WHERE name LIKE ? ORDER BY food_id",
+            f"SELECT {fields} FROM foods WHERE name LIKE ? ORDER BY food_id",
             (f"%{query}%",),
         ).fetchall()
         return [dict(row) for row in rows]
