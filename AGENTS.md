@@ -138,7 +138,7 @@ Windows PowerShell에서는 다음처럼 매번 새로운 임시 경로를 지�
 
 ```powershell
 $testTemp = Join-Path $env:TEMP ("diet-test-" + [guid]::NewGuid().ToString('N'))
-..\.venv\Scripts\python.exe -m pytest -q --basetemp="$testTemp"
+.\.venv\Scripts\python.exe -m pytest -q --basetemp="$testTemp"
 ```
 
 현재 기준 테스트 결과는 `222 passed`이며, 이후 신규 기능과 테스트에 따라 변경될 수 있다. 테스트 실패 시 원인을 먼저 확인하고, 기대값을 임의로 바꾸어 통과시키지 않는다.
