@@ -2,6 +2,9 @@
 
 import datetime
 import math
+import os
+import sqlite3
+from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException, status
 
@@ -58,9 +61,35 @@ def build_rule_based_recommendations(
     )[:1]
 
 
+def _read_only_database_status(db_path, table, *, require_rows=False):
+    """Inspect a SQLite database without creating or mutating it."""
+    path = Path(db_path)
+    if not path.is_file():
+        return False, 0
+    try:
+        uri = f"file:{path.resolve().as_posix()}?mode=ro"
+        with sqlite3.connect(uri, uri=True) as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                (table,),
+            ).fetchone()
+            if exists is None:
+                return False, 0
+            count = connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            return (count > 0 if require_rows else True), count
+    except (OSError, sqlite3.Error):
+        return False, 0
+
+
 def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_key=None):
     """Create a Diet Planner app backed by the supplied SQLite repositories."""
-    FoodRepository(food_db_path).initialize()
+    # Do not create or overwrite a missing/corrupt food database during app
+    # startup.  The deployment health endpoint reports the problem as 503.
+    if Path(food_db_path).is_file():
+        try:
+            FoodRepository(food_db_path).initialize()
+        except sqlite3.Error:
+            pass
     MealRepository(meal_db_path).initialize()
     app = FastAPI(title="AI Diet Planner")
     router = APIRouter(prefix="/api/diet", tags=["diet"])
@@ -323,16 +352,34 @@ def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_ke
 
     @router.get("/health")
     def health():
-        food_search("")
-        repository = MealRepository(meal_db_path)
-        try:
-            repository.initialize()
-            repository.list_by_date("1970-01-01")
-        finally:
-            repository.close()
-        return {"status": "ok", "service": "diet-planner"}
+        food_ok, food_count = _read_only_database_status(
+            food_db_path, "foods", require_rows=True
+        )
+        meal_ok, _ = _read_only_database_status(meal_db_path, "meals")
+        if not food_ok or not meal_ok:
+            raise HTTPException(status_code=503, detail="service unavailable")
+        return {
+            "status": "ok",
+            "service": "ai-diet-planner",
+            "version": os.getenv("APP_VERSION", "development"),
+            "food_database": "ok",
+            "meal_database": "ok",
+            "food_count": food_count,
+        }
 
     app.include_router(router)
+
+    @app.get("/api/health")
+    def deployment_health():
+        return health()
+
+    @app.get("/api/version")
+    def version():
+        return {
+            "version": os.getenv("APP_VERSION", "development"),
+            "service": "ai-diet-planner",
+        }
+
     return app
 
 
