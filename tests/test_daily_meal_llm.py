@@ -144,12 +144,45 @@ def test_daily_llm_forwards_seed_and_previous_food_ids_to_prompt_and_fallback():
     assert result["source"] == "fallback"
 
 
+class FakeHTTPError(Exception):
+    def __init__(self, status_code):
+        self.status_code = status_code
+
+
+def _error_case(error_type):
+    if error_type == "missing_api_key":
+        return call_with("not-json"), None
+    if error_type == "authentication_error":
+        return lambda *_: (_ for _ in ()).throw(FakeHTTPError(401)), "secret-key"
+    if error_type == "http_error":
+        return lambda *_: (_ for _ in ()).throw(FakeHTTPError(500)), "secret-key"
+    if error_type == "timeout":
+        return lambda *_: (_ for _ in ()).throw(TimeoutError("private timeout")), "secret-key"
+    if error_type == "invalid_json":
+        return call_with("not-json"), "secret-key"
+    if error_type == "invalid_food_id":
+        return call_with({"meals": [{"meal_type": "breakfast", "foods": [{"food_id": "missing", "grams": 100}]}]}), "secret-key"
+    if error_type == "invalid_portion":
+        return call_with({"meals": [{"meal_type": "breakfast", "foods": [{"food_id": "rice", "grams": 0}]}]}), "secret-key"
+    if error_type == "calorie_limit_exceeded":
+        return call_with({"meals": [{"meal_type": "breakfast", "foods": [{"food_id": "rice", "grams": 250}]}]}), "secret-key"
+    if error_type == "invalid_meal_structure":
+        return call_with({"meals": [{"meal_type": "brunch", "foods": [{"food_id": "rice", "grams": 100}]}]}), "secret-key"
+    return lambda *_: (_ for _ in ()).throw(RuntimeError("private failure")), "secret-key"
+
+
 @pytest.mark.parametrize("error_type", [
     "missing_api_key", "authentication_error", "http_error", "timeout",
     "invalid_json", "invalid_food_id", "invalid_portion",
     "calorie_limit_exceeded", "invalid_meal_structure", "unknown_error",
 ])
 def test_failure_metrics_expose_safe_error_type_without_sensitive_details(error_type):
-    result = invoke(call_with("not-json"), api_key="secret-key")
+    fake, api_key = _error_case(error_type)
+    options = {"api_key": api_key}
+    if error_type == "calorie_limit_exceeded":
+        options["meal_allocations"] = {"breakfast": 100, "lunch": 800, "dinner": 700}
+    result = invoke(fake, **options)
     assert result["metrics"]["error_type"] == error_type
     assert "secret-key" not in repr(result)
+    assert result["source"] == "fallback"
+    assert result["metrics"]["llm_calls"] <= 2
