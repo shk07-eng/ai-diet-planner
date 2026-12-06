@@ -76,12 +76,12 @@ def test_health_hides_internal_details_and_does_not_need_llm_key(tmp_path):
 
 def test_health_does_not_mutate_database_files(tmp_path):
     food_db, meal_db = make_databases(tmp_path)
-    before = (food_db.read_bytes(), meal_db.exists())
     client = client_for(food_db, meal_db)
+    before = (food_db.read_bytes(), meal_db.read_bytes())
     assert client.get("/api/health").status_code == 200
     assert client.get("/api/health").status_code == 200
     assert food_db.read_bytes() == before[0]
-    assert meal_db.exists() == before[1]
+    assert meal_db.read_bytes() == before[1]
 
 
 def test_version_uses_app_version_without_calling_llm(tmp_path, monkeypatch):
