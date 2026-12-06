@@ -165,7 +165,7 @@ def select_meal_food_candidates(foods, meal_type, remaining_calories, limit=50):
     return [item[4] for item in unique_ranked[:limit]]
 
 
-def build_meal_combination(food_candidates, target_calories):
+def build_meal_combination(food_candidates, target_calories, seed=None, previous_food_ids=None):
     """Build one meal with food IDs, servings, and calculated nutrition."""
     target = _finite_number(target_calories, "target calories")
     if target <= 0:
@@ -254,6 +254,8 @@ def build_daily_meal_plan(
     meals=None,
     completed_meals=None,
     ratios=None,
+    seed=None,
+    previous_food_ids=None,
 ):
     """Build independent breakfast, lunch, and dinner combinations."""
     allocations = plan_remaining_meals(
