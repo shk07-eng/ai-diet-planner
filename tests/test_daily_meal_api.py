@@ -114,3 +114,24 @@ def test_plan_does_not_save_meals_or_break_existing_food_api(tmp_path):
     assert response.status_code == 200
     assert client.get("/api/diet/foods").json() == before
     assert client.get("/api/diet/meals?date=2026-11-29").json() == []
+
+
+def test_plan_accepts_seed_and_previous_food_ids_and_forwards_them_to_engine(tmp_path):
+    captured = []
+    def fake_llm(prompt, api_key):
+        captured.append(prompt)
+        return {"meals": []}
+
+    response = request(make_client(tmp_path, fake_llm, "key"), seed=17, previous_food_ids=["rice"])
+
+    assert response.status_code == 200
+    assert captured and '"seed": 17' in captured[0]
+    assert '"previous_food_ids": ["rice"]' in captured[0]
+
+
+def test_plan_rejects_invalid_seed_and_previous_food_ids(tmp_path):
+    client = make_client(tmp_path)
+
+    assert request(client, seed="random").status_code == 422
+    assert request(client, previous_food_ids="rice").status_code == 422
+    assert request(client, previous_food_ids=["x"] * 501).status_code == 422

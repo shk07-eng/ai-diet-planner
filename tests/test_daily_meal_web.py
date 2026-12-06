@@ -58,3 +58,15 @@ def test_existing_individual_recommendation_api_remains_available(tmp_path):
     )
 
     assert response.status_code == 200
+
+
+def test_web_generates_seed_and_sends_previous_food_ids_for_each_recommendation():
+    source = open("static/diet/app.js", encoding="utf-8").read()
+    assert "Math.random" in source or "crypto.getRandomValues" in source
+    assert "previous_food_ids" in source
+    assert "seed" in source
+
+
+def test_web_formats_float_nutrition_for_display_without_changing_api_values():
+    source = open("static/diet/app.js", encoding="utf-8").read()
+    assert "toFixed(1)" in source

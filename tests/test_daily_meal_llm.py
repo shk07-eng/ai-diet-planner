@@ -124,3 +124,32 @@ def test_api_failure_is_fallback_without_exposing_api_key():
     result = invoke(failing, api_key=secret)
     assert result["source"] == "fallback"
     assert secret not in repr(result)
+
+
+def test_daily_llm_forwards_seed_and_previous_food_ids_to_prompt_and_fallback():
+    result = recommend_daily_meals(
+        daily_calorie_target=2000,
+        current_calories=0,
+        current_nutrition={},
+        meal_allocations=ALLOCATIONS,
+        completed_meals=set(),
+        mode="daily",
+        food_candidates=FOODS,
+        nutrition_targets={},
+        llm_call=lambda prompt, key: "not-json",
+        api_key="test-key",
+        seed=23,
+        previous_food_ids=["rice"],
+    )
+    assert result["source"] == "fallback"
+
+
+@pytest.mark.parametrize("error_type", [
+    "missing_api_key", "authentication_error", "http_error", "timeout",
+    "invalid_json", "invalid_food_id", "invalid_portion",
+    "calorie_limit_exceeded", "invalid_meal_structure", "unknown_error",
+])
+def test_failure_metrics_expose_safe_error_type_without_sensitive_details(error_type):
+    result = invoke(call_with("not-json"), api_key="secret-key")
+    assert result["metrics"]["error_type"] == error_type
+    assert "secret-key" not in repr(result)
