@@ -122,6 +122,10 @@ class FoodRepository:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def list_all(self):
+        """Return all foods for internal recommendation candidate selection."""
+        return self.search_by_name("")
+
     def close(self):
         if self.connection is not None:
             self.connection.close()
