@@ -34,7 +34,7 @@ def test_integrated_workflow_runs_deploy_only_on_main_push():
     assert "feature/**" in workflow
     assert "github.event_name == 'push'" in workflow
     assert "github.ref == 'refs/heads/main'" in workflow
-    assert "runs-on: [self-hosted, Windows, X64]" in workflow
+    assert "runs-on: [self-hosted, Windows, X64, diet-planner]" in workflow
 
 
 def test_integrated_workflow_preserves_exact_sha_deployment():
@@ -78,6 +78,6 @@ def test_integrated_workflow_has_single_deployment_definition():
 def test_integrated_workflow_records_commit_revision_and_uses_diet_factory():
     workflow = read_integrated_workflow()
     assert "org.opencontainers.image.revision" in workflow
-    assert "app.diet_main:create_app" in workflow
+    assert "from app.diet_main import create_app" in workflow
     assert "Dockerfile" in workflow
     assert "pytest -q" in workflow

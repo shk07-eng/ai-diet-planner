@@ -7,7 +7,10 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github" / "workflows" / "ai-diet-planner.yml").read_text(encoding="utf-8")
 DEPLOY = WORKFLOW.split("  deploy:", 1)[1]
 PRODUCTION = DEPLOY.split("- name: Replace production container", 1)[1]
-CANDIDATE = DEPLOY.split("- name: Validate candidate container", 1)[1].split(
+PREPARE = DEPLOY.split("- name: Prepare isolated candidate database volume", 1)[1].split(
+    "- name: Validate candidate container", 1
+)[0]
+CANDIDATE = PREPARE + DEPLOY.split("- name: Validate candidate container", 1)[1].split(
     "- name: Revalidate main SHA", 1
 )[0]
 
@@ -30,7 +33,7 @@ def test_dep02_rollback_restores_previous_container_configuration():
     assert "docker rename" in PRODUCTION
     assert "FACTCHAT_API_KEY" in PRODUCTION
     assert "FACTCHAT_MODEL" in PRODUCTION
-    assert "ai-diet-planner-data:/app/data" in PRODUCTION
+    assert "DATA_VOLUME" in PRODUCTION and ":/app/data" in PRODUCTION
 
 
 def test_dep02_rollback_checks_health_and_previous_sha():
@@ -48,7 +51,7 @@ def test_dep03_uses_sqlite_backup_api_not_file_copy():
 
 def test_dep03_production_volume_is_read_only_during_database_backup():
     assert ":ro" in CANDIDATE
-    assert "ai-diet-planner-data:/source:ro" in CANDIDATE
+    assert "DATA_VOLUME" in CANDIDATE and ":/source:ro" in CANDIDATE
     assert "ai-diet-planner-candidate-data" in DEPLOY
 
 
@@ -82,7 +85,7 @@ def test_dep04_runs_docker_smoke_test_before_push():
 
 
 def test_dep04_deploy_uses_dedicated_runner_label():
-    assert "ai-diet-planner-runner" in DEPLOY or "ai-diet-planner" in DEPLOY.split("runs-on:", 1)[1].split("\n", 1)[0]
+    assert "diet-planner" in DEPLOY.split("runs-on:", 1)[1].split("\n", 1)[0]
 
 
 def test_dep04_main_push_only_publish_and_deploy_policy_remains():

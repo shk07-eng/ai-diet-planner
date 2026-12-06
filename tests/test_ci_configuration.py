@@ -38,7 +38,8 @@ def test_ci_build_job_is_gated_by_test_job():
 
 
 def test_pull_requests_build_without_dockerhub_push():
-    assert "push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}" in WORKFLOW
+    assert "load: true" in WORKFLOW
+    assert "docker push" in WORKFLOW
     assert "docker/login-action" in WORKFLOW
     assert "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in WORKFLOW
 
@@ -75,7 +76,7 @@ def test_ci_does_not_require_operational_databases_or_llm_credentials():
     assert "data/foods.db" not in test_job
     assert "data/meals.db" not in test_job
     assert "FACTCHAT_API_KEY" not in test_job
-    assert "app.diet_main:create_app" in test_job
+    assert "from app.diet_main import create_app" in test_job
 
 
 def test_ci_build_uses_diet_dockerfile_and_does_not_bake_secrets():
@@ -87,5 +88,5 @@ def test_ci_build_uses_diet_dockerfile_and_does_not_bake_secrets():
 def test_deploy_is_main_only_and_uses_self_hosted_runner():
     deploy_job = WORKFLOW.split("  deploy:", 1)[1]
     assert "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in deploy_job
-    assert "runs-on: [self-hosted, Windows, X64]" in deploy_job
+    assert "runs-on: [self-hosted, Windows, X64, diet-planner]" in deploy_job
     assert "cancel-in-progress: false" in WORKFLOW
