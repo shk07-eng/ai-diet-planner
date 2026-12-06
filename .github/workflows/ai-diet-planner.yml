@@ -115,11 +115,24 @@ jobs:
       - name: Reject stale main deployment
         shell: powershell
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $currentSha = gh api "repos/${{ github.repository }}/commits/main" --jq .sha
-          if ($LASTEXITCODE -ne 0 -or $currentSha.Trim() -ne $env:APP_VERSION) { throw 'Deployment SHA is stale.' }
+          $headers = @{
+            Authorization = "Bearer $env:GITHUB_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          try {
+            $response = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/commits/main" -Headers $headers -Method Get -TimeoutSec 15 -ErrorAction Stop
+            $currentSha = [string]$response.sha
+          } catch {
+            throw 'Unable to verify the current main commit.'
+          }
+          if ([string]::IsNullOrWhiteSpace($currentSha) -or $currentSha -notmatch '^[0-9a-f]{40}$' -or $currentSha -ne $env:APP_VERSION) {
+            throw 'Deployment SHA is stale or invalid.'
+          }
 
       - name: Prepare isolated candidate database volume
         shell: powershell
@@ -156,6 +169,28 @@ jobs:
             }
           }
           if (-not $healthy) { docker logs $env:CANDIDATE_CONTAINER; throw 'Candidate health check failed.' }
+
+      - name: Revalidate main SHA before production switch
+        shell: powershell
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{
+            Authorization = "Bearer $env:GITHUB_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          try {
+            $response = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/commits/main" -Headers $headers -Method Get -TimeoutSec 15 -ErrorAction Stop
+            $currentSha = [string]$response.sha
+          } catch {
+            throw 'Unable to revalidate the current main commit.'
+          }
+          if ([string]::IsNullOrWhiteSpace($currentSha) -or $currentSha -notmatch '^[0-9a-f]{40}$' -or $currentSha -ne $env:APP_VERSION) {
+            throw 'Deployment SHA changed before production switch.'
+          }
 
       - name: Replace production container with rollback protection
         shell: powershell
