@@ -71,6 +71,7 @@ def test_integrated_workflow_has_single_deployment_definition():
     workflow_files = list(workflow_dir.glob("*.yml")) + list(workflow_dir.glob("*.yaml"))
     assert len(workflow_files) == 1
     assert workflow_files[0].name == "ai-diet-planner.yml"
+    workflow = read_integrated_workflow()
     assert "workflow_run" not in workflow
 
 
