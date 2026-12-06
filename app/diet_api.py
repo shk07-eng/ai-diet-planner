@@ -232,6 +232,13 @@ def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_ke
             ratios = payload.get("ratios")
             if ratios is not None:
                 allocate_meal_calories(target, ratios)
+            seed = payload.get("seed")
+            if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
+                raise ValueError("invalid seed")
+            previous_food_ids = payload.get("previous_food_ids", [])
+            if not isinstance(previous_food_ids, list) or len(previous_food_ids) > 500 or any(not isinstance(item, str) or not item for item in previous_food_ids):
+                raise ValueError("invalid previous_food_ids")
+            previous_food_ids = list(dict.fromkeys(previous_food_ids))
         except KeyError as error:
             raise HTTPException(status_code=422, detail=f"missing field: {error.args[0]}") from None
         except (TypeError, ValueError):
@@ -257,15 +264,16 @@ def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_ke
         finally:
             foods_repository.close()
         available = max(0, target if mode == "daily" else target - consumed)
-        candidates = select_recommendation_candidates(
-            [
+        candidates = select_meal_food_candidates(
+            foods=[
                 {**food, "calories": food["calories_per_100g"], "carbohydrates": food["carbohydrates_per_100g"], "protein": food["protein_per_100g"], "fat": food["fat_per_100g"]}
                 for food in all_foods
             ],
-            available,
-            current_nutrition,
-            nutrition_targets or None,
+            meal_type="lunch",
+            remaining_calories=available,
             limit=50,
+            seed=seed,
+            previous_food_ids=previous_food_ids,
         )
         if mode == "daily":
             allocations = allocate_meal_calories(target, ratios)
@@ -287,6 +295,8 @@ def create_persistent_diet_app(food_db_path, meal_db_path, llm_call=None, api_ke
             nutrition_targets=nutrition_targets,
             llm_call=llm_call,
             api_key=api_key,
+            seed=seed,
+            previous_food_ids=previous_food_ids,
         )
         meals = result.get("meals", {})
         daily_total = {field: 0.0 for field in ("calories", "carbohydrates", "protein", "fat")}

@@ -22,6 +22,8 @@ def build_daily_meal_prompt(
     food_candidates,
     nutrition_targets=None,
     mode="daily",
+    seed=None,
+    previous_food_ids=None,
 ):
     """Build the structured prompt sent to an injected LLM function."""
     targets = nutrition_targets or {}
@@ -61,6 +63,8 @@ def build_daily_meal_prompt(
             "mode": mode,
             "meal_allocations": meal_allocations or {},
             "completed_meals": sorted(completed_meals or ()),
+            "seed": seed,
+            "previous_food_ids": list(previous_food_ids or ()),
             "food_candidates": compact,
         },
         ensure_ascii=False,
@@ -79,6 +83,8 @@ def recommend_daily_meals(
     nutrition_targets=None,
     llm_call,
     api_key=None,
+    seed=None,
+    previous_food_ids=None,
 ):
     """Return a validated daily meal plan or a rule-based fallback."""
     current_nutrition = current_nutrition or {}
@@ -86,6 +92,10 @@ def recommend_daily_meals(
     allocations = dict(meal_allocations or {})
     candidates = list(food_candidates or [])[:50]
     metrics = {"llm_calls": 0, "llm_failures": 0, "removed": 0, "fallbacks": 0}
+
+    def set_failure(error_type):
+        metrics["llm_failures"] += 1
+        metrics["error_type"] = error_type
 
     def fallback():
         metrics["fallbacks"] += 1
@@ -96,12 +106,15 @@ def recommend_daily_meals(
             meals=records,
             completed_meals=completed,
             ratios=None,
+            seed=seed,
+            previous_food_ids=previous_food_ids,
         )
         return {"meals": plan, "metrics": metrics, "source": "fallback"}
 
     if not candidates or (allocations and sum(max(0, value) for value in allocations.values()) <= 0):
         return fallback()
     if not api_key:
+        metrics["error_type"] = "missing_api_key"
         return fallback()
 
     allowed = {food.get("food_id"): food for food in candidates if food.get("food_id")}
@@ -114,6 +127,8 @@ def recommend_daily_meals(
         food_candidates=candidates,
         nutrition_targets=nutrition_targets,
         mode=mode,
+        seed=seed,
+        previous_food_ids=previous_food_ids,
     )
     expected = [meal for meal in MAIN_MEALS if meal not in completed]
 
@@ -174,6 +189,29 @@ def recommend_daily_meals(
             parsed, removed = validate(llm_call(prompt, api_key))
             metrics["removed"] += removed
             return {"meals": parsed, "metrics": metrics, "source": "llm"}
-        except Exception:
-            metrics["llm_failures"] += 1
+        except json.JSONDecodeError:
+            set_failure("invalid_json")
+        except TimeoutError:
+            set_failure("timeout")
+        except Exception as error:
+            status = getattr(error, "status_code", None)
+            if status in (401, 403):
+                error_type = "authentication_error"
+            elif isinstance(status, int) and 400 <= status < 600:
+                error_type = "http_error"
+            else:
+                message = str(error).lower()
+                if "timeout" in message or "timed out" in message:
+                    error_type = "timeout"
+                elif "invalid food id" in message:
+                    error_type = "invalid_food_id"
+                elif "invalid grams" in message or "grams outside" in message:
+                    error_type = "invalid_portion"
+                elif "meal calorie limit" in message or "daily calorie limit" in message:
+                    error_type = "calorie_limit_exceeded"
+                elif any(token in message for token in ("invalid meal", "meal type", "completed meal", "required meal", "duplicate")):
+                    error_type = "invalid_meal_structure"
+                else:
+                    error_type = "unknown_error"
+            set_failure(error_type)
     return fallback()

@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { foods: [], loading: false };
+const state = { foods: [], loading: false, previousFoodIds: [] };
 const api = async (url, options = {}) => {
   const response = await fetch(url, options);
   let body = {}; try { body = await response.json(); } catch (_) {}
@@ -7,6 +7,7 @@ const api = async (url, options = {}) => {
   return body;
 };
 const date = () => $("date").value;
+const displayNumber = (value) => Number(value || 0).toFixed(1);
 const target = () => Number($("target").value) || 2000;
 function message(text = "") { $("message").textContent = text; }
 function renderSummary(summary) {
@@ -23,13 +24,14 @@ async function refresh() { try { const [summary, meals] = await Promise.all([api
 async function search() { try { state.foods = await api(`/api/diet/foods?q=${encodeURIComponent($("food-search").value)}&limit=20`); renderFoods(); renderFoodDetail(); } catch (_) { message("음식 검색에 실패했습니다."); } }
 function completedMeals() { return [...document.querySelectorAll("#completed-meals input:checked")].map((input) => input.value); }
 function renderPlan(plan) {
+  state.previousFoodIds = Object.values(plan.meals || {}).flatMap((meal) => (meal.recommendations || []).map((food) => food.food_id));
   const box = $("recommendation-result"); box.replaceChildren(); box.className = "recommendation-result";
   const badge = document.createElement("span"); badge.className = "badge"; badge.textContent = plan.source === "llm" ? "출처: AI 추천" : "출처: 규칙 기반 추천"; box.append(badge);
   const metrics = document.createElement("div"); metrics.className = "plan-metrics"; const stats = plan.metrics || {}; metrics.textContent = `LLM 호출 ${stats.llm_calls || 0} · 실패 ${stats.llm_failures || 0} · 제거 ${stats.removed || 0} · Fallback ${stats.fallbacks || 0}`; box.append(metrics);
   ["breakfast", "lunch", "dinner"].forEach((mealType) => { const meal = plan.meals && plan.meals[mealType]; const card = document.createElement("article"); card.className = "plan-card"; const title = document.createElement("h3"); title.textContent = mealType === "breakfast" ? "아침 추천 식단" : mealType === "lunch" ? "점심 추천 식단" : "저녁 추천 식단"; card.append(title); if (!meal) { const empty = document.createElement("p"); empty.textContent = "이 끼니는 추천 대상이 아닙니다."; card.append(empty); box.append(card); return; } const total = meal.total || {}; const targetText = document.createElement("p"); targetText.textContent = `목표 ${meal.target_calories || 0} kcal · 합계 ${total.calories || 0} kcal`; card.append(targetText); (meal.recommendations || []).forEach((food) => { const row = document.createElement("div"); row.className = "recommendation-item"; const name = document.createElement("strong"), detail = document.createElement("div"); name.textContent = food.name; detail.textContent = `${food.grams}g · ${food.calories} kcal · 탄수화물 ${food.carbohydrates}g · 단백질 ${food.protein}g · 지방 ${food.fat}g`; detail.className = "recommendation-meta"; row.append(name, detail); card.append(row); }); const nutrient = document.createElement("small"); nutrient.textContent = `탄수화물 ${total.carbohydrates || 0}g · 단백질 ${total.protein || 0}g · 지방 ${total.fat || 0}g`; card.append(nutrient); box.append(card); });
   const daily = plan.daily_total || {}; const summary = document.createElement("p"); summary.className = "plan-summary"; summary.textContent = `하루 추천 합계 · ${daily.calories || 0} kcal · 탄수화물 ${daily.carbohydrates || 0}g · 단백질 ${daily.protein || 0}g · 지방 ${daily.fat || 0}g`; box.append(summary);
 }
-async function recommend() { if (state.loading) return; state.loading = true; const button = $("recommend"); button.disabled = true; button.textContent = "추천 분석 중..."; message(""); try { const result = await api("/api/diet/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date: date(), daily_calorie_target: target(), mode: $("plan-mode").value, completed_meals: completedMeals() }) }); renderPlan(result); } catch (_) { message("식단 추천을 불러오지 못했습니다."); } finally { state.loading = false; button.disabled = false; button.textContent = "AI 추천 받기"; } }
+async function recommend() { if (state.loading) return; state.loading = true; const button = $("recommend"); button.disabled = true; button.textContent = "추천 분석 중..."; message(""); try { const seed = crypto.getRandomValues(new Uint32Array(1))[0]; const result = await api("/api/diet/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date: date(), daily_calorie_target: target(), mode: $("plan-mode").value, completed_meals: completedMeals(), seed, previous_food_ids: state.previousFoodIds }) }); renderPlan(result); } catch (_) { message("식단 추천을 불러오지 못했습니다."); } finally { state.loading = false; button.disabled = false; button.textContent = "AI 추천 받기"; } }
 function updateCompletedVisibility() { $("completed-meals").hidden = $("plan-mode").value !== "remaining"; }
 function init() { $("date").value = new Date().toISOString().slice(0, 10); $("date").onchange = refresh; $("target").onchange = refresh; $("refresh").onclick = refresh; $("food-search").oninput = search; $("food-select").onchange = renderFoodDetail; $("recommend").onclick = recommend; $("plan-mode").onchange = updateCompletedVisibility; updateCompletedVisibility(); $("meal-form").onsubmit = async (event) => { event.preventDefault(); const food = selectedFood(); if (!food) { message("음식을 먼저 선택해주세요."); return; } try { await api("/api/diet/meals", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date: date(), meal_type: $("meal-type").value, food_id: food.food_id, grams: Number($("grams").value) }) }); await refresh(); message("식사 기록을 추가했습니다."); } catch (_) { message("식사 기록을 저장하지 못했습니다."); } }; search(); refresh(); }
 document.addEventListener("DOMContentLoaded", init);
