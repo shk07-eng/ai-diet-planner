@@ -1,6 +1,7 @@
 """Pure meal-planning policies for multi-meal recommendations."""
 
 import math
+import random
 import re
 
 from app.diet import calculate_nutrition
@@ -96,6 +97,23 @@ def plan_remaining_meals(
 
 def classify_food_role(food):
     """Classify one food using its available names and metadata."""
+    # Explicit negative classes must win over meal-role keywords such as
+    # rice, chicken, or protein (for example, chicken-flavoured candy).
+    searchable = " ".join(str(food.get(field) or "") for field in ("name", "category", "subcategory", "representative_name", "data_type")).lower()
+    if any(word in searchable for word in ("snack", "cracker", "popcorn", "candy", "jelly", "supplement", "eaa", "bcaa", "protein powder", "건빵", "쫀디기", "크래커", "팝콘", "캔디", "사탕", "젤리", "보충제")):
+        return "snack"
+    if "soup" in searchable or "stew" in searchable or any(word in searchable for word in ("국", "탕", "찌개")):
+        return "soup"
+    if any(word in searchable for word in ("mixed", "비빔밥", "볶음밥", "덮밥")):
+        return "mixed"
+    if any(word in searchable for word in ("side", "김치", "반찬", "조림")):
+        return "side"
+    if any(word in searchable for word in ("vegetable", "salad", "채소", "나물", "샐러드")):
+        return "vegetable"
+    if any(word in searchable for word in ("staple", "rice", "brown rice", "white rice", "noodle", "pasta", "쌀", "밥", "현미", "곡물", "면")):
+        return "staple"
+    if any(word in searchable for word in ("protein", "chicken", "beef", "pork", "fish", "egg", "tofu", "닭", "소고기", "돼지", "생선", "달걀", "계란", "두부")):
+        return "protein"
     text = " ".join(
         str(food.get(field) or "")
         for field in ("name", "category", "subcategory", "representative_name")
@@ -117,7 +135,7 @@ def classify_food_role(food):
     return "unknown"
 
 
-def select_meal_food_candidates(foods, meal_type, remaining_calories, limit=50):
+def select_meal_food_candidates(foods, meal_type, remaining_calories, limit=50, seed=None, previous_food_ids=None):
     """Select balanced candidates for one meal without assuming extra DB columns."""
     if meal_type not in MAIN_MEALS:
         raise ValueError("unsupported meal_type")
@@ -129,6 +147,7 @@ def select_meal_food_candidates(foods, meal_type, remaining_calories, limit=50):
         return []
 
     ranked = []
+    previous_food_ids = set(previous_food_ids or ())
     seen_representatives = set()
     role_order = {"staple": 0, "protein": 1, "vegetable": 2, "side": 3, "soup": 4, "mixed": 5, "unknown": 6, "snack": 7}
     for food in foods or []:
@@ -145,15 +164,26 @@ def select_meal_food_candidates(foods, meal_type, remaining_calories, limit=50):
         key = representative.casefold()
         data_type = str(food.get("data_type") or "").lower()
         general_bonus = 0 if any(word in data_type for word in ("일반", "general")) else 1
-        ranked.append((general_bonus, role_order.get(role, 6), key, str(food.get("food_id") or ""), food))
+        previous_bonus = 1 if food.get("food_id") in previous_food_ids else 0
+        ranked.append((general_bonus, previous_bonus, role_order.get(role, 6), key, str(food.get("food_id") or ""), food))
 
-    ranked.sort(key=lambda item: item[:4])
+    ranked.sort(key=lambda item: item[:5])
+    if seed is not None:
+        rng = random.Random(seed)
+        groups = {}
+        for item in ranked:
+            groups.setdefault(item[:3], []).append(item)
+        ranked = []
+        for group_key in sorted(groups):
+            group = groups[group_key]
+            rng.shuffle(group)
+            ranked.extend(group)
     unique_ranked = []
     for item in ranked:
         representative = str(
-            item[4].get("representative_name")
-            or item[4].get("name")
-            or item[4].get("food_id")
+            item[5].get("representative_name")
+            or item[5].get("name")
+            or item[5].get("food_id")
             or ""
         ).casefold()
         if representative in seen_representatives:
@@ -162,7 +192,7 @@ def select_meal_food_candidates(foods, meal_type, remaining_calories, limit=50):
         unique_ranked.append(item)
     # The role component keeps the ordering deterministic while preventing a
     # single source ordering from deciding every result.
-    return [item[4] for item in unique_ranked[:limit]]
+    return [item[5] for item in unique_ranked[:limit]]
 
 
 def build_meal_combination(food_candidates, target_calories, seed=None, previous_food_ids=None):
@@ -171,7 +201,7 @@ def build_meal_combination(food_candidates, target_calories, seed=None, previous
     if target <= 0:
         return []
     candidates = select_meal_food_candidates(
-        food_candidates, "lunch", target, limit=50
+        food_candidates, "lunch", target, limit=50, seed=seed, previous_food_ids=previous_food_ids
     )
     if not candidates:
         return []
@@ -182,6 +212,11 @@ def build_meal_combination(food_candidates, target_calories, seed=None, previous
         role = classify_food_role(food)
         if role != "snack" and role in by_role:
             by_role[role].append(food)
+    if seed is not None:
+        for role, foods in by_role.items():
+            if len(foods) > 1:
+                offset = int(seed) % len(foods)
+                by_role[role] = foods[offset:] + foods[:offset]
     ordered = []
     for role in role_order:
         ordered.extend(by_role[role])
@@ -270,9 +305,9 @@ def build_daily_meal_plan(
         if meal_type not in allocations:
             continue
         available = [food for food in (foods or []) if food.get("food_id") not in used_ids]
-        combination = build_meal_combination(available, allocations[meal_type])
+        combination = build_meal_combination(available, allocations[meal_type], seed=seed, previous_food_ids=previous_food_ids)
         if not combination and available:
-            combination = build_meal_combination(foods or [], allocations[meal_type])
+            combination = build_meal_combination(foods or [], allocations[meal_type], seed=seed, previous_food_ids=previous_food_ids)
         for item in combination:
             used_ids.add(item.get("food_id"))
         plan[meal_type] = {
