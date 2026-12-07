@@ -109,8 +109,13 @@ jobs:
         run: |
           set -euo pipefail
           cleanup() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              docker logs ai-diet-planner-smoke || true
+            fi
             docker rm -f ai-diet-planner-smoke >/dev/null 2>&1 || true
             rm -rf "$SMOKE_DATA"
+            exit "$status"
           }
           trap cleanup EXIT
           mkdir -p "$SMOKE_DATA"
@@ -137,13 +142,39 @@ jobs:
           meals.initialize()
           meals.close()
           PY
-          docker run -d --name ai-diet-planner-smoke -p 18080:8000 -v "$SMOKE_DATA:/app/data" "$IMAGE_SHA" >/dev/null
+          docker run -d --name ai-diet-planner-smoke -p 18080:8000 -v "$SMOKE_DATA:/app/data" --env APP_VERSION="${{ github.sha }}" "$IMAGE_SHA" >/dev/null
+          health_ok=false
           for attempt in $(seq 1 30); do
-            if python -c "import json,urllib.request; body=json.load(urllib.request.urlopen('http://127.0.0.1:18080/api/health', timeout=2)); assert body['status']=='ok' and body['service']=='ai-diet-planner' and body['food_count']>0"; then break; fi
-            if [ "$attempt" = 30 ]; then docker logs ai-diet-planner-smoke; exit 1; fi
+            if python - <<'PY'
+          import json
+          import urllib.error
+          import urllib.request
+
+          try:
+              with urllib.request.urlopen("http://127.0.0.1:18080/api/health", timeout=2) as response:
+                  body = json.load(response)
+              if body.get("status") != "ok" or body.get("service") != "ai-diet-planner" or body.get("food_count", 0) <= 0:
+                  raise RuntimeError("health response is not ready")
+          except (ConnectionResetError, ConnectionRefusedError, TimeoutError, urllib.error.URLError) as error:
+              raise SystemExit(f"transient health check failure: {type(error).__name__}")
+          PY
+            then health_ok=true; break; fi
+            if [ "$attempt" = 30 ]; then echo "Health check failed after 30 attempts"; exit 1; fi
             sleep 2
           done
-          python -c "import json,urllib.request; body=json.load(urllib.request.urlopen('http://127.0.0.1:18080/api/version', timeout=5)); assert body['version'] == '${{ github.sha }}'"
+          if [ "$health_ok" != true ]; then echo "Health check did not succeed"; exit 1; fi
+          python - <<'PY'
+          import json
+          import urllib.request
+
+          expected = "${{ github.sha }}"
+          with urllib.request.urlopen("http://127.0.0.1:18080/api/version", timeout=5) as response:
+              body = json.load(response)
+          actual = body["version"]
+          print(f"Smoke version expected={expected} actual={actual}")
+          if actual != expected:
+              raise SystemExit("Smoke version mismatch")
+          PY
           python -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:18080/', timeout=5).status == 200"
 
       - name: Log in to Docker Hub after smoke test
