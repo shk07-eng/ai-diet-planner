@@ -1,5 +1,7 @@
 """Pure diet-planning domain functions."""
 
+import math
+
 
 def validate_llm_recommendations(llm_recommendations, food_candidates):
     """Validate LLM food recommendations against the supplied candidates."""
@@ -22,16 +24,35 @@ def validate_llm_recommendations(llm_recommendations, food_candidates):
 
 def calculate_nutrition(food, grams):
     """Calculate consumed nutrition from a food's 100g nutrition data."""
-    if grams <= 0:
+    if isinstance(grams, bool) or not isinstance(grams, (int, float)):
+        raise ValueError("consumed amount must be a finite number")
+    if not math.isfinite(grams) or grams <= 0:
         raise ValueError("consumed amount must be positive")
 
     ratio = grams / 100
-    return {
-        "calories": food["calories_per_100g"] * ratio,
-        "carbohydrates": food["carbohydrates_per_100g"] * ratio,
-        "protein": food["protein_per_100g"] * ratio,
-        "fat": food["fat_per_100g"] * ratio,
+    nutrients = {}
+    for field in (
+        "calories_per_100g",
+        "carbohydrates_per_100g",
+        "protein_per_100g",
+        "fat_per_100g",
+    ):
+        value = food[field]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("food nutrition must be a finite non-negative number")
+        if not math.isfinite(value) or value < 0:
+            raise ValueError("food nutrition must be a finite non-negative number")
+        nutrients[field] = value
+
+    result = {
+        "calories": nutrients["calories_per_100g"] * ratio,
+        "carbohydrates": nutrients["carbohydrates_per_100g"] * ratio,
+        "protein": nutrients["protein_per_100g"] * ratio,
+        "fat": nutrients["fat_per_100g"] * ratio,
     }
+    if not all(math.isfinite(value) for value in result.values()):
+        raise ValueError("calculated nutrition must be finite")
+    return result
 
 
 def calculate_daily_nutrition(meals, target_date, daily_calorie_target):
