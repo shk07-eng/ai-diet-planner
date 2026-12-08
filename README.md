@@ -1,83 +1,165 @@
-# 개인 가계부 웹앱
+# AI Diet Planner
 
-FastAPI와 SQLite로 만든 한국어 개인 수입·지출 관리 웹앱입니다. 거래를 등록·수정·삭제하고, 잔액과 월별·카테고리별 소비 통계를 확인할 수 있습니다.
+식사 기록과 실제 음식 영양성분 데이터를 바탕으로 아침·점심·저녁 식단을 추천하는 FastAPI 서비스입니다. ChatKHU LLM을 사용하고, 호출할 수 없을 때는 규칙 기반 Fallback을 사용합니다.
 
-## 주요 기능
+- GitHub: https://github.com/shk07-eng/ai-diet-planner
+- Docker Hub: https://hub.docker.com/r/ksh07/ai-diet-planner
+- 운영 화면: http://127.0.0.1:8002/
+- 확인된 음식 데이터: 47,030개
 
-- 수입·지출의 날짜, 금액, 카테고리, 메모 관리
-- 전체 및 이번 달 수입·지출·잔액 요약
-- 기간·카테고리 검색
-- 카테고리별 도넛 차트와 월별 막대 차트
-- SQLite 기반 영속 저장 및 반응형 화면
+## 프로젝트 목적과 기능
 
-## 기술 스택
+음식 검색, 날짜별 식사 기록과 영양 합계, 하루/남은 끼니 식단 추천을 제공합니다. 일반 음식, 주식·단백질·채소·반찬·국 역할을 우선하며 과자·건강보조식품·부적절한 원재료는 일반 추천에서 제외합니다. seed 기반 다양성, 이전 추천 회피, 실제 DB 영양성분 재계산을 지원합니다.
 
-- Python 3.10 이상, FastAPI, Uvicorn, Pydantic
-- SQLite (`sqlite3`, Python 기본 모듈)
-- HTML5, CSS3, JavaScript, Chart.js CDN
+화면 캡처는 저장소에 존재하지 않으므로 다음 위치를 제출용 placeholder로 사용합니다.
 
-## 설치
+```text
+docs/screenshots/diet-planner-home.png
+docs/screenshots/diet-planner-recommendation.png
+docs/screenshots/github-actions-deploy.png
+```
 
-Windows PowerShell에서 `upload` 폴더로 이동한 후 실행합니다.
+## 기술 스택과 구조
+
+Python 3.12, FastAPI, Uvicorn, SQLite, HTML/CSS/JavaScript, ChatKHU LLM, Docker, GitHub Actions, Docker Hub, Windows Self-hosted Runner를 사용합니다. 테스트는 pytest, TestClient, 임시 SQLite DB, fake LLM으로 수행합니다.
+
+```mermaid
+flowchart LR
+ Browser[Browser] --> API[FastAPI]
+ API --> Static[static/diet]
+ API --> Food[FoodRepository]
+ API --> Meal[MealRepository]
+ Food --> FoodDB[(foods.db)]
+ Meal --> MealDB[(meals.db)]
+ API --> Planner[Meal Planner]
+ Planner --> LLM[ChatKHU]
+ Planner --> Fallback[Rule Fallback]
+ LLM --> Validate[Server validation]
+ Fallback --> Validate
+```
+
+```text
+app/diet.py              # 영양 계산·일일 합산
+app/meal_planner.py      # 후보·역할·조합·Fallback
+app/daily_meal_llm.py   # 하루 LLM prompt·검증·재시도
+app/llm.py, chatkhu.py  # LLM 경계와 HTTP 호출
+app/diet_api.py          # FastAPI API
+app/diet_main.py         # create_app factory·웹 연결
+app/food_repository.py   # 음식 SQLite
+app/meal_repository.py   # 식사 SQLite
+static/diet/             # 사용자 웹 화면
+scripts/                 # CSV/XLSX import
+tests/                   # 단위·API·LLM·웹·배포 테스트
+Dockerfile
+AGENTS.md
+```
+
+## 로컬 설치와 실행
 
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+$env:DIET_FOOD_DB = (Resolve-Path .\data\foods.db).Path
+$env:DIET_MEAL_DB = (Resolve-Path .\data\meals.db).Path
+python -m uvicorn app.diet_main:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-가상환경을 사용하지 않는 환경을 전제로 하지만, 다른 프로젝트와의 충돌을 피하려면 배포·운영 환경에서는 가상환경이나 컨테이너를 권장합니다.
-
-## 실행
+원본 DB는 저장소에 포함하지 않습니다. 사용 권한이 있는 음식 영양성분 CSV/XLSX를 별도로 준비한 뒤 실제 스크립트를 실행합니다.
 
 ```powershell
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+python scripts/import_foods.py --csv .\data\raw\foods.csv --db .\data\foods.db
+python scripts/import_general_foods.py --xlsx .\data\raw\foods.xlsx --db .\data\foods.db
 ```
 
-브라우저에서 <http://127.0.0.1:8000>에 접속합니다. 클라우드에서는 다음처럼 `PORT` 환경변수를 사용합니다.
+원본의 라이선스와 출처는 데이터 제공 문서로 보관해야 합니다.
+
+## Docker
 
 ```powershell
-python -m uvicorn app.main:app --host 0.0.0.0 --port $env:PORT
+docker build -t ai-diet-planner:local .
+docker volume create ai-diet-planner-data
+docker run -d --name ai-diet-planner -p 8002:8000 -v ai-diet-planner-data:/app/data -e APP_VERSION=local ai-diet-planner:local
 ```
 
-## 사용 방법
+컨테이너 내부 포트는 8000, 운영 호스트 포트는 8002, 운영 Volume은 `ai-diet-planner-data`입니다. DB 경로는 `/app/data/foods.db`, `/app/data/meals.db`입니다. Volume을 삭제하지 않고 컨테이너를 재생성하면 음식 DB와 식사 기록이 유지됩니다.
 
-`거래 추가`에서 수입 또는 지출, 날짜, 양수 금액, 카테고리와 메모를 입력합니다. 거래 목록의 `수정`·`삭제` 버튼으로 기존 내역을 관리하고, 날짜 범위와 카테고리 필터로 조회합니다.
+## ChatKHU 설정과 Fallback
 
-## 데이터베이스 초기화
-
-첫 실행 시 `data/expenses.db`와 `transactions` 테이블이 자동 생성됩니다. 데이터베이스 파일은 저장소에 포함하지 않습니다. 로컬 데이터를 초기화하려면 서버를 중지한 뒤 다음 명령을 실행하세요.
+실제 Secret은 소스, README, Dockerfile, 로그에 쓰지 않습니다.
 
 ```powershell
-Remove-Item .\data\expenses.db
+$env:FACTCHAT_API_KEY = '<your-api-key>'
+$env:FACTCHAT_MODEL = '<approved-model-name>'
 ```
 
-다음 실행 시 빈 데이터베이스가 다시 생성됩니다. `DATABASE_PATH` 환경변수로 저장 위치를 변경할 수 있습니다. 실제 사용자 데이터, 로그, 캐시, 임시 파일은 Git에 커밋하지 마세요.
+GitHub Actions에서는 Secret/Variable을 실행 시 주입합니다. API Key가 없으면 ChatKHU를 호출하지 않고 Fallback을 사용하며, 확인 결과 `LLM calls: 0`, `fallbacks: 1`입니다.
 
-## CI/CD 및 배포
+## 주요 API
 
-`Dockerfile`은 Python 3.12 slim 이미지에서 고정된 의존성을 설치하고 앱을 실행합니다. `.github/workflows/ci.yml`은 Pull Request와 `main` Push에서 의존성 설치, Python 컴파일, SQLite 초기화, Docker 이미지 빌드, 컨테이너 `/health` 검사를 수행합니다. `main` Push에서는 다음 GitHub Actions Secrets를 사용해 Docker Hub에 자동 업로드합니다.
+| Method | Path | 설명 |
+|---|---|---|
+| GET | `/` | 웹 화면 |
+| GET | `/api/health` | DB readiness·음식 수 |
+| GET | `/api/version` | APP_VERSION 또는 development |
+| GET | `/api/diet/foods?q=&limit=50` | 음식 검색 |
+| POST | `/api/diet/meals` | 식사 기록 저장 |
+| GET | `/api/diet/meals?date=YYYY-MM-DD` | 날짜 기록 조회 |
+| DELETE | `/api/diet/meals/{meal_id}` | 기록 삭제 |
+| GET | `/api/diet/summary?date=YYYY-MM-DD` | 영양 합계 |
+| POST | `/api/diet/recommend` | 개별 추천 |
+| POST | `/api/diet/plan` | 하루/남은 끼니 추천 |
 
-- `DOCKERHUB_USERNAME`: Docker Hub 사용자명
-- `DOCKERHUB_TOKEN`: Docker Hub Access Token(비밀번호 대신 사용)
+영양성분은 100g 기준값에 grams를 비례시켜 서버에서 계산합니다. LLM의 food ID, JSON, grams, 중복, 끼니 구조와 칼로리를 검증합니다.
 
-이미지 이름은 `${DOCKERHUB_USERNAME}/personal-expense-tracker`이며 `latest`와 커밋 SHA 태그가 생성됩니다. 저장소에 토큰을 직접 작성하거나 로그로 출력하지 마세요. 배포 시에는 `/app/data`를 영속 볼륨에 연결해야 SQLite 데이터가 유지됩니다.
+## TDD와 LLM 정책
 
-### Self-hosted Runner 자동 배포
+`AGENTS.md`의 RED → GREEN → REFACTOR 원칙을 적용했습니다. 실패 테스트 작성, 원인 확인, 최소 구현, 전체 pytest 순서로 진행했고 기존 테스트 기대값을 임의로 변경하지 않았습니다.
 
-`.github/workflows/deploy-self-hosted.yml`은 `Build and Push Docker Image` workflow가 성공한 뒤 Windows Self-hosted Runner에서 자동 실행됩니다. Runner에는 Docker Desktop 또는 Docker Engine이 설치되어 있고, Runner 서비스 계정이 Docker CLI를 실행할 수 있어야 합니다. 기본 라벨(`self-hosted`, `Windows`, `X64`)을 사용합니다.
+LLM 응답은 신뢰하지 않는 외부 입력입니다. 잘못된 응답은 최대 1회 재시도하며 한 요청의 LLM 호출은 최대 2회입니다. 실패하면 Fallback을 실행하고 실제로 구분 가능한 오류 유형만 metrics에 기록합니다.
 
-배포 workflow는 Docker Hub 로그인, 성공한 CI 커밋 SHA 이미지 pull, 기존 `personal-expense-tracker` 컨테이너 교체, `personal-expense-tracker-data` 볼륨 연결, `http://127.0.0.1:8000/health` 확인을 수행합니다. Runner의 8000 포트가 사용 중이면 배포가 실패하므로 먼저 해당 포트를 비워야 합니다. Runner 설치 폴더와 실행 로그는 `.gitignore`에서 제외합니다.
+## CI/CD
 
-### 자동 기능 테스트와 모니터링
+```mermaid
+flowchart LR
+ Trigger[Push or Pull Request] --> Test[test: Ubuntu Python 3.12 pytest]
+ Test -->|success| Build[build: Docker Buildx + Smoke Test]
+ Test -->|failure| BSkip[build skipped]
+ Build -->|main push| Push[Docker Hub SHA/latest]
+ Build -->|failure| DSkip[deploy skipped]
+ Push --> Deploy[deploy: Windows diet-planner runner]
+ Deploy --> Candidate[Candidate health/version]
+ Candidate --> Switch[Production switch / rollback]
+```
 
-`tests/`는 운영 DB와 분리된 임시 SQLite DB에서 합성 거래 100건(수입 30건, 지출 70건)을 생성해 등록·조회·수정·삭제, 합계·잔액, 월별·카테고리별 통계, 잘못된 입력과 응답 시간을 검증합니다. `pytest` 실행 시 `reports/test-results.json`, `reports/test-report.html`, `reports/junit.xml`이 생성되며 CI Artifact로 보관됩니다. 이 결과 폴더는 Git에 커밋하지 않습니다.
+단일 workflow는 `.github/workflows/ai-diet-planner.yml`입니다. PR/feature branch는 test와 build만, main push는 성공 시 Push와 Deploy를 실행합니다. Smoke Test 성공 전에는 Push하지 않으며 정확한 `github.sha` 이미지를 배포합니다. 의도적인 pytest 실패에서 build/deploy 차단을 확인했고, 복구 후 자동 배포 성공을 확인했습니다.
 
-로컬 컨테이너 모니터링은 다음처럼 실행합니다. 기본 주기는 30초이며 오류가 나도 다음 주기에 계속 확인합니다.
+Health Check는 `/api/health`와 Docker HEALTHCHECK를 사용합니다. deploy 전·운영 전환 직전에 PowerShell `Invoke-RestMethod`로 main SHA를 검증하고, 후보 컨테이너를 확인한 뒤 전환합니다. 실패 시 이전 컨테이너 복구를 시도합니다. 모든 stop/rename 실패 조합을 운영에서 재현한 것은 아닙니다.
+
+운영 Volume은 `ai-diet-planner-data`이며 후보 검증은 별도 Volume을 사용합니다. 운영 DB는 read-only로 SQLite Backup API를 통해 후보 DB에 복제합니다. 재배포 후 기존 식사 기록 유지가 확인되었습니다.
+
+## 리뷰, 보안 및 알려진 한계
+
+`AGENTS.md`를 기준으로 Correctness, Security, Deployment 독립 Subagent 3개를 실행했습니다. Correctness가 발견한 grams Boolean/NaN/Infinity 문제는 RED 커밋 `d288808`, GREEN 커밋 `71839ce`로 수정했습니다. Security 리뷰는 사용자 인증·소유권, 검색 부하, Docker Secret 노출 가능성, HTTP timeout을 개선 과제로 지적했습니다. Deployment 리뷰는 stop/rename rollback 공백과 강제 종료 시 후보 Volume 잔여 가능성을 지적했습니다.
+
+API Key·Docker 인증정보는 환경변수/GitHub Secrets로 관리하며, `.gitignore`/`.dockerignore`로 환경파일·DB·원본 데이터·키를 제외합니다. SQL 값은 parameterized query를 사용합니다. 사용자 인증 및 식사 기록 소유권은 아직 미구현이므로 외부 공개 전 보완해야 합니다. Docker daemon 권한자에게 환경변수가 보일 수 있어 전용 runner와 최소 권한이 필요합니다. ChatKHU timeout, version/root 추가 재시도, 강제 종료 runner 정리는 추가 과제입니다.
+
+## 전체 테스트
 
 ```powershell
-python scripts/monitor.py --url http://127.0.0.1:8000/health
+$testTemp = Join-Path $env:TEMP ("diet-test-" + [guid]::NewGuid().ToString('N'))
+.\.venv\Scripts\python.exe -m pytest -q --basetemp="$testTemp"
 ```
 
-한 번만 확인하려면 `--once`를 추가하고, 로그 위치를 바꾸려면 `--output reports/monitor.jsonl`을 사용합니다.
+최종 결과:
 
-SQLite는 단일 인스턴스·소규모 사용에 적합합니다. 클라우드에서는 컨테이너 재생성 시 파일이 사라질 수 있으므로 영속 디스크를 연결하거나 PostgreSQL 등 관리형 DB로 이전해야 합니다. `.env`, DB 파일, 인증정보를 저장소나 로그에 남기지 마세요. Chart.js CDN을 사용할 수 없는 폐쇄망에서는 라이브러리를 별도 정적 자산으로 제공해야 합니다.
+```text
+291 passed, 1 warning in 2.60s
+```
+
+최종 기능 수정 커밋은 `71839ce`이며 해당 버전의 Health Check와 Git SHA 일치를 확인했습니다. Pull Request #1은 병합 완료 상태입니다.
+
+## 참고
+
+이 문서는 현재 `app.diet_main:create_app`, Dockerfile, 단일 GitHub Actions workflow와 테스트를 기준으로 작성되었습니다. 실제 운영 주소와 Docker Hub image는 실행 환경과 권한에 따라 달라질 수 있습니다.
 
